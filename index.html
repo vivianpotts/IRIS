@@ -186,6 +186,79 @@
 
     .start-button:hover { background: #9bffda; transform: translateY(-1px); }
 
+    .auth-actions {
+      display: grid;
+      gap: 9px;
+      margin-bottom: 12px;
+    }
+
+    .auth-button, .account-button, .save-button, .load-button {
+      padding: 12px 14px;
+      border: 1px solid rgba(163, 183, 205, 0.22);
+      border-radius: 10px;
+      background: #151f2b;
+      color: #dbe4ed;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .auth-button:hover, .account-button:hover, .save-button:hover, .load-button:hover {
+      border-color: rgba(163, 183, 205, 0.42);
+      background: #1b2836;
+    }
+
+    .auth-button.google {
+      border-color: rgba(115, 245, 197, 0.5);
+      color: #f1f6fa;
+    }
+
+    .auth-button:disabled, .save-button:disabled, .load-button:disabled {
+      cursor: not-allowed;
+      opacity: 0.5;
+    }
+
+    .auth-status {
+      min-height: 18px;
+      margin: 0 0 12px;
+      color: #8797a9;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    .saved-inputs {
+      display: none;
+      gap: 8px;
+      margin: 0 0 14px;
+    }
+
+    .saved-inputs.is-visible { display: grid; }
+
+    .saved-inputs select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid rgba(163, 183, 205, 0.2);
+      border-radius: 9px;
+      background: #0c131d;
+      color: #dbe4ed;
+      font: inherit;
+    }
+
+    .app-account {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #aab6c4;
+      font-size: 12px;
+    }
+
+    .app-account[hidden] { display: none; }
+    .app-account-email { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .save-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .save-button { padding: 10px 12px; font-size: 11px; }
+    .save-button[hidden] { display: none; }
+
     .keyboard-hint {
       margin: 13px 0 0;
       color: #78889a;
@@ -211,6 +284,8 @@
 
     .app-header {
       display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
       min-height: 76px;
       align-items: center;
       justify-content: space-between;
@@ -579,10 +654,19 @@
           <li><span class="step-number">02</span><span>Allow camera access so IRIS can follow your gaze.</span></li>
           <li><span class="step-number">03</span><span>Look to either side as the choices narrow to one.</span></li>
         </ol>
+        <div class="auth-actions">
+          <button class="auth-button google" id="googleSignInBtn" type="button">Continue with Google</button>
+        </div>
+        <p class="auth-status" id="authStatus" role="status" aria-live="polite">Guest sessions are not saved to an account.</p>
+        <div class="saved-inputs" id="savedInputs">
+          <label class="input-label" for="savedInputSelect">Your saved input sets</label>
+          <select id="savedInputSelect" aria-label="Saved input sets"></select>
+          <button class="load-button" id="loadInputsBtn" type="button">Load and start</button>
+        </div>
         <button class="start-button" id="startBtn" type="button">
-          <span>Start a session</span><span aria-hidden="true">↗</span>
+          <span>Continue as guest</span><span aria-hidden="true">↗</span>
         </button>
-        <p class="keyboard-hint">or press <kbd>Return</kbd> to begin</p>
+        <p class="keyboard-hint">Continue with Google to save your calibration and input sets, or use as a guest.</p>
       </section>
     </div>
   </div>
@@ -596,6 +680,10 @@
       </div>
       <span class="session-label">LIVE SELECTION / 8 NODES</span>
       <div class="connection" id="cameraStatus"><span class="connection-dot" aria-hidden="true"></span><span>Camera idle</span></div>
+      <div class="app-account" id="appAccount" hidden>
+        <span class="app-account-email" id="accountEmail"></span>
+        <button class="account-button" id="signOutBtn" type="button">Sign out</button>
+      </div>
     </header>
     <div class="board" id="board" aria-label="8 slots">
       <div class="slot" data-i="0" data-label="01"><span class="slot-value">—</span></div>
@@ -623,6 +711,10 @@
       </div>
       <div class="footer-actions">
         <div class="status" id="status" role="status" aria-live="polite">Waiting…</div>
+        <div class="save-actions">
+          <button class="save-button" id="saveCalibrationBtn" type="button" hidden disabled>Save calibration</button>
+          <button class="save-button" id="saveInputsBtn" type="button" hidden disabled>Save inputs</button>
+        </div>
         <button id="resetBtn" type="button">Reset session</button>
       </div>
     </footer>
@@ -644,8 +736,17 @@
 
   <!-- WebGazer library (served by Brown) -->
   <script src="https://webgazer.cs.brown.edu/webgazer.js" type="text/javascript"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <script>
+    const SUPABASE_URL = "YOUR_SUPABASE_URL";
+    const SUPABASE_ANON_KEY = "YOUR_SUPABASE_PUBLISHABLE_KEY";
+    const supabaseConfigured = SUPABASE_URL.startsWith("https://")
+      && SUPABASE_ANON_KEY !== "YOUR_SUPABASE_PUBLISHABLE_KEY";
+    const supabaseClient = supabaseConfigured && window.supabase
+      ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+      : null;
+
     const startScreen = document.getElementById("startScreen");
     const app = document.getElementById("app");
     const board = document.getElementById("board");
@@ -656,12 +757,22 @@
     const cameraStatus = document.getElementById("cameraStatus");
     const slots = Array.from(document.querySelectorAll(".slot"));
     const gazeDot = document.getElementById("gazeDot");
+    const authStatus = document.getElementById("authStatus");
+    const appAccount = document.getElementById("appAccount");
+    const accountEmail = document.getElementById("accountEmail");
+    const saveCalibrationBtn = document.getElementById("saveCalibrationBtn");
+    const saveInputsBtn = document.getElementById("saveInputsBtn");
+    const savedInputs = document.getElementById("savedInputs");
+    const savedInputSelect = document.getElementById("savedInputSelect");
 
     let started = false;
     let index = 0;
     const lines = Array(8).fill("");
 
     let webgazerStarted = false;
+    let currentUser = null;
+    let profile = { calibration: null, input_sets: [] };
+    let savedCalibration = null;
     let calibrating = false;
     let calibrationToken = 0;
     let calibSampler = null;
@@ -680,6 +791,180 @@
 
     const CHOICE_DURATION_MS = 5000;
     const MIN_SAMPLES_TO_DECIDE = 10; // if not enough gaze data, default left
+
+    function setAuthMessage(message, isError = false) {
+      authStatus.textContent = message;
+      authStatus.style.color = isError ? "#ff9aa5" : "";
+    }
+
+    function updateAccountUI() {
+      appAccount.hidden = !currentUser;
+      accountEmail.textContent = currentUser?.email || "Signed in";
+      saveCalibrationBtn.hidden = !currentUser;
+      saveInputsBtn.hidden = !currentUser;
+      savedInputs.classList.toggle("is-visible", Boolean(currentUser && profile.input_sets.length));
+      renderSavedInputs();
+      updateSaveButtons();
+    }
+
+    function updateSaveButtons() {
+      const regression = window.webgazer?.getRegression?.()[0];
+      const hasCalibrationData = Boolean(regression?.getData?.().length);
+      saveCalibrationBtn.disabled = !webgazerStarted || calibrating || !calibratedSize || !hasCalibrationData;
+      saveInputsBtn.disabled = index < 8 || lines.some(line => !line.trim());
+    }
+
+    function renderSavedInputs() {
+      const previousId = savedInputSelect.value;
+      savedInputSelect.replaceChildren();
+      profile.input_sets.forEach((set) => {
+        const option = document.createElement("option");
+        option.value = set.id;
+        option.textContent = set.name;
+        savedInputSelect.append(option);
+      });
+      if (profile.input_sets.some(set => set.id === previousId)) savedInputSelect.value = previousId;
+      savedInputs.classList.toggle("is-visible", Boolean(currentUser && profile.input_sets.length));
+    }
+
+    async function loadProfile() {
+      if (!currentUser || !supabaseClient) return;
+      const { data, error } = await supabaseClient
+        .from("iris_profiles")
+        .select("calibration, input_sets")
+        .eq("user_id", currentUser.id)
+        .maybeSingle();
+      if (error) throw error;
+      profile = {
+        calibration: data?.calibration || null,
+        input_sets: Array.isArray(data?.input_sets) ? data.input_sets : []
+      };
+      savedCalibration = profile.calibration;
+      updateAccountUI();
+      if (profile.calibration) {
+        setAuthMessage("Signed in. Your saved calibration will be used when available.");
+      } else {
+        setAuthMessage("Signed in. Your calibration and input sets will be saved to your account.");
+      }
+    }
+
+    async function persistProfile() {
+      if (!currentUser || !supabaseClient) {
+        throw new Error("Sign in with Google to save to your account.");
+      }
+      const { error } = await supabaseClient.from("iris_profiles").upsert({
+        user_id: currentUser.id,
+        calibration: profile.calibration,
+        input_sets: profile.input_sets,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "user_id" });
+      if (error) throw error;
+    }
+
+    async function signInWithGoogle() {
+      if (!supabaseClient) {
+        setAuthMessage("Sign-in is not configured yet. Add your Supabase URL and publishable key in index.html, then enable Google in Supabase.", true);
+        return;
+      }
+      try {
+        const { error } = await supabaseClient.auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo: window.location.origin + window.location.pathname }
+        });
+        if (error) setAuthMessage(`Could not sign in: ${error.message}`, true);
+      } catch (error) {
+        setAuthMessage(`Could not sign in: ${error.message}`, true);
+      }
+    }
+
+    async function signOut() {
+      if (!supabaseClient) return;
+      try {
+        const { error } = await supabaseClient.auth.signOut();
+        if (error) setAuthMessage(`Could not sign out: ${error.message}`, true);
+      } catch (error) {
+        setAuthMessage(`Could not sign out: ${error.message}`, true);
+      }
+    }
+
+    function encodeEyePatch(patch) {
+      return {
+        ...patch,
+        data: btoa(String.fromCharCode(...patch.data))
+      };
+    }
+
+    function decodeEyePatch(patch) {
+      const bytes = atob(patch.data);
+      return { ...patch, data: Uint8ClampedArray.from(bytes, character => character.charCodeAt(0)) };
+    }
+
+    function saveCalibrationData() {
+      const regression = window.webgazer?.getRegression?.()[0];
+      if (!regression || typeof regression.getData !== "function") {
+        throw new Error("The current WebGazer calibration data is unavailable.");
+      }
+      const modelData = regression.getData().slice(-450).map((sample) => ({
+        ...sample,
+        eyes: {
+          ...sample.eyes,
+          left: {
+            ...sample.eyes.left,
+            patch: encodeEyePatch(sample.eyes.left.patch)
+          },
+          right: {
+            ...sample.eyes.right,
+            patch: encodeEyePatch(sample.eyes.right.patch)
+          }
+        }
+      }));
+      if (!modelData.length) throw new Error("No calibration samples are available to save.");
+      return {
+        modelData,
+        width: calibratedSize.w,
+        height: calibratedSize.h,
+        savedAt: new Date().toISOString()
+      };
+    }
+
+    function restoreSavedCalibration(calibration) {
+      if (!calibration?.modelData?.length || !calibration.width || !calibration.height) return false;
+      const regression = window.webgazer?.getRegression?.()[0];
+      if (!regression || typeof regression.setData !== "function") return false;
+      const scaleX = window.innerWidth / calibration.width;
+      const scaleY = window.innerHeight / calibration.height;
+      const modelData = calibration.modelData.map((sample) => ({
+        ...sample,
+        eyes: {
+          ...sample.eyes,
+          left: { ...sample.eyes.left, patch: decodeEyePatch(sample.eyes.left.patch) },
+          right: { ...sample.eyes.right, patch: decodeEyePatch(sample.eyes.right.patch) }
+        },
+        screenPos: [sample.screenPos[0] * scaleX, sample.screenPos[1] * scaleY]
+      }));
+      regression.setData(modelData);
+      return true;
+    }
+
+    async function onSessionChanged(session) {
+      currentUser = session?.user || null;
+      profile = { calibration: null, input_sets: [] };
+      savedCalibration = null;
+      if (!currentUser) {
+        updateAccountUI();
+        setAuthMessage(supabaseConfigured
+          ? "Guest sessions are not saved to an account."
+          : "Guest sessions work now. Add Supabase settings to enable Google sign-in and cloud saves.");
+        return;
+      }
+      updateAccountUI();
+      setAuthMessage("Loading your saved data…");
+      try {
+        await loadProfile();
+      } catch (error) {
+        setAuthMessage(`Could not load saved data: ${error.message}`, true);
+      }
+    }
 
     function showDotAt(x, y) {
       gazeDot.style.left = x + "px";
@@ -751,6 +1036,7 @@
       }
 
       renderVisibility();
+      updateSaveButtons();
     }
 
     // LEFT vs RIGHT grouping.
@@ -961,6 +1247,7 @@
     function finishCalibration() {
       if (!webgazerStarted) return;
       calibratedSize = { w: window.innerWidth, h: window.innerHeight };
+      updateSaveButtons();
       if (index >= 8) {
         startChoiceRound();
       } else {
@@ -1121,7 +1408,18 @@
         // Put dot in center immediately so you can see it before first prediction arrives
         showDotAt(window.innerWidth / 2, window.innerHeight / 2);
 
-        beginCalibrationThenContinue();
+        try {
+          if (restoreSavedCalibration(savedCalibration)) {
+            cameraStatus.querySelector("span:last-child").textContent = "Saved calibration loaded";
+            finishCalibration();
+          } else {
+            beginCalibrationThenContinue();
+          }
+        } catch (error) {
+          console.error(error);
+          statusEl.textContent = "Could not load the saved calibration. Starting a new calibration.";
+          beginCalibrationThenContinue();
+        }
       } catch (err) {
         console.error(err);
         statusEl.textContent = "Could not start WebGazer (camera permission denied or unavailable).";
@@ -1143,7 +1441,7 @@
       hideDot();
     }
 
-    function start() {
+    function start(inputSet = null) {
       if (started) return;
       started = true;
 
@@ -1151,17 +1449,68 @@
       startScreen.style.display = "none";
       app.style.display = "flex";
 
-      index = 0;
+      const prefilled = Array.isArray(inputSet) && inputSet.length === 8
+        && inputSet.every(value => typeof value === "string" && value.trim());
+      for (let i = 0; i < 8; i++) lines[i] = prefilled ? inputSet[i] : "";
+      index = prefilled ? 8 : 0;
       activeIndices = [0,1,2,3,4,5,6,7];
       choosing = false;
 
-      input.disabled = false;
+      input.disabled = prefilled;
       input.value = "";
-      input.focus();
       render();
+      if (!prefilled) input.focus();
 
       // start WebGazer on start
       startWebgazer();
+    }
+
+    async function saveCalibration() {
+      const previousCalibration = profile.calibration;
+      try {
+        profile.calibration = saveCalibrationData();
+        await persistProfile();
+        savedCalibration = profile.calibration;
+        setAuthMessage("Calibration saved to your account. It contains eye-feature samples, not webcam video.");
+      } catch (error) {
+        profile.calibration = previousCalibration;
+        setAuthMessage(`Could not save calibration: ${error.message}`, true);
+      }
+    }
+
+    async function saveInputs() {
+      const name = window.prompt("Name this input set (up to 48 characters):");
+      if (name === null) return;
+      const trimmedName = name.trim().slice(0, 48);
+      if (!trimmedName) {
+        setAuthMessage("Enter a name for this input set before saving.", true);
+        return;
+      }
+      const previousSets = profile.input_sets;
+      profile.input_sets = [
+        ...previousSets,
+        { id: crypto.randomUUID(), name: trimmedName, values: lines.slice(), savedAt: new Date().toISOString() }
+      ].slice(-20);
+      try {
+        await persistProfile();
+        renderSavedInputs();
+        setAuthMessage(`“${trimmedName}” saved to your account.`);
+      } catch (error) {
+        profile.input_sets = previousSets;
+        renderSavedInputs();
+        setAuthMessage(`Could not save input set: ${error.message}`, true);
+      }
+    }
+
+    function loadSelectedInputs() {
+      const selectedSet = profile.input_sets.find(set => set.id === savedInputSelect.value);
+      if (!selectedSet || !Array.isArray(selectedSet.values)
+        || selectedSet.values.length !== 8
+        || !selectedSet.values.every(value => typeof value === "string" && value.trim())) {
+        setAuthMessage("That saved input set is invalid. Refresh your saved data and try again.", true);
+        return;
+      }
+      start(selectedSet.values);
     }
 
     function addLine(raw) {
@@ -1227,7 +1576,7 @@
 
     // First Enter starts the app (only when not started)
     document.addEventListener("keydown", (e) => {
-      if (!started && e.key === "Enter") {
+      if (!started && e.target === document.body && e.key === "Enter") {
         e.preventDefault();
         start();
       }
@@ -1253,10 +1602,25 @@
     document.getElementById("newInputsBtn").addEventListener("click", enterNewOptions);
     document.getElementById("homeBtn").addEventListener("click", resetAll);
     startBtn.addEventListener("click", start);
+    document.getElementById("googleSignInBtn").addEventListener("click", signInWithGoogle);
+    document.getElementById("signOutBtn").addEventListener("click", signOut);
+    document.getElementById("loadInputsBtn").addEventListener("click", loadSelectedInputs);
+    saveCalibrationBtn.addEventListener("click", saveCalibration);
+    saveInputsBtn.addEventListener("click", saveInputs);
     document.getElementById("calibrationSkip").addEventListener("click", skipCalibration);
     document.getElementById("calibrationReset").addEventListener("click", resetAll);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") skipCalibration(); });
     window.addEventListener("resize", updateBoardGrid);
+
+    if (supabaseClient) {
+      supabaseClient.auth.onAuthStateChange((_event, session) => {
+        queueMicrotask(() => onSessionChanged(session));
+      });
+    } else {
+      setAuthMessage(supabaseConfigured
+        ? "Supabase's client library did not load. Check your internet connection and reload."
+        : "Guest sessions work now. Add Supabase settings to enable Google sign-in and cloud saves.");
+    }
 
     // initial state
     resetAll();
